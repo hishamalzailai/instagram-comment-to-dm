@@ -1,0 +1,706 @@
+{
+  "name": "Instagram – Comment Keyword → Private Reply DM",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "instagram/comments",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2fd044c9-4551-4af4-86e2-98b9a62dae66",
+      "name": "IG Webhook (GET verify)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "0ff0631d-afba-423e-b315-fed096c73e46"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT app_secret, verify_token FROM ig.ig_app_config WHERE id = 1;",
+        "options": {}
+      },
+      "id": "b0342800-b1f0-4c67-a97f-6390f1ab7eb3",
+      "name": "Load app config (GET)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        200,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Meta webhook verification handshake (GET). verify_token comes from ig.ig_app_config.\nconst q = $('IG Webhook (GET verify)').first().json.query || {};\nconst expected = String($input.first().json.verify_token || '');\nconst ok = expected.length >= 16\n  && q['hub.mode'] === 'subscribe'\n  && typeof q['hub.verify_token'] === 'string'\n  && q['hub.verify_token'] === expected;\nreturn [{ json: { ok, challenge: String(q['hub.challenge'] ?? '') } }];\n"
+      },
+      "id": "f1f1f702-e12c-42fd-87fa-05cda9a82fa3",
+      "name": "Check verify token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "885d75b4-9e37-4e8b-b940-19dbfce50b21",
+              "leftValue": "={{ $json.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9c0c74ad-5829-4cd4-949f-4e3f07583733",
+      "name": "Token OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        640,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.challenge }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "5bb54d63-8113-4fc7-a766-f99c176c3f53",
+      "name": "Respond challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        860,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Forbidden",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "4f09b723-c144-40fd-a00a-e95d1b4ceb60",
+      "name": "Respond 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        860,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "instagram/comments",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "be7027e1-d4f7-40b7-aa7f-3efe239ae3bf",
+      "name": "IG Webhook (POST events)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        400
+      ],
+      "webhookId": "9e59c1f8-c175-4d42-b0f4-5ff373be99b1"
+    },
+    {
+      "parameters": {
+        "operation": "binaryToPropery",
+        "binaryPropertyName": "data",
+        "destinationKey": "raw_b64",
+        "options": {}
+      },
+      "id": "240cf390-7da7-424a-9d80-bcf5d1d08339",
+      "name": "Raw body → base64",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        200,
+        400
+      ],
+      "alwaysOutputData": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT app_secret, verify_token FROM ig.ig_app_config WHERE id = 1;",
+        "options": {}
+      },
+      "id": "c70cea1a-ec5f-492c-a808-88ba5a863b8c",
+      "name": "Load app config",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        400,
+        400
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Postgres"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify X-Hub-Signature-256 = HMAC-SHA256(raw body, App Secret).\n// Pure JS (no require) so it runs in external task runners without NODE_FUNCTION_ALLOW_BUILTIN.\n// ---- pure-JS SHA-256 / HMAC (no require; works in n8n task runners) ----\nfunction sha256(bytes) {\n  const K = new Uint32Array([\n    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,\n    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,\n    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,\n    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,\n    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,\n    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,\n    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,\n    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);\n  const H = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);\n  const l = bytes.length, bitLenHi = Math.floor(l / 0x20000000), bitLenLo = (l << 3) >>> 0;\n  const n = ((l + 9 + 63) >> 6) << 6;\n  const m = new Uint8Array(n); m.set(bytes); m[l] = 0x80;\n  const dv = new DataView(m.buffer); dv.setUint32(n - 8, bitLenHi); dv.setUint32(n - 4, bitLenLo);\n  const W = new Uint32Array(64);\n  for (let o = 0; o < n; o += 64) {\n    for (let i = 0; i < 16; i++) W[i] = dv.getUint32(o + i * 4);\n    for (let i = 16; i < 64; i++) {\n      const a = W[i-15], b = W[i-2];\n      const s0 = ((a>>>7)|(a<<25)) ^ ((a>>>18)|(a<<14)) ^ (a>>>3);\n      const s1 = ((b>>>17)|(b<<15)) ^ ((b>>>19)|(b<<13)) ^ (b>>>10);\n      W[i] = (W[i-16] + s0 + W[i-7] + s1) >>> 0;\n    }\n    let [a,b,c,d,e,f,g,h] = H;\n    for (let i = 0; i < 64; i++) {\n      const S1 = ((e>>>6)|(e<<26)) ^ ((e>>>11)|(e<<21)) ^ ((e>>>25)|(e<<7));\n      const t1 = (h + S1 + ((e & f) ^ (~e & g)) + K[i] + W[i]) >>> 0;\n      const S0 = ((a>>>2)|(a<<30)) ^ ((a>>>13)|(a<<19)) ^ ((a>>>22)|(a<<10));\n      const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;\n      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;\n    }\n    H[0]=(H[0]+a)>>>0; H[1]=(H[1]+b)>>>0; H[2]=(H[2]+c)>>>0; H[3]=(H[3]+d)>>>0;\n    H[4]=(H[4]+e)>>>0; H[5]=(H[5]+f)>>>0; H[6]=(H[6]+g)>>>0; H[7]=(H[7]+h)>>>0;\n  }\n  const out = new Uint8Array(32); const odv = new DataView(out.buffer);\n  for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i]);\n  return out;\n}\nfunction hmacSha256Hex(keyBytes, msgBytes) {\n  if (keyBytes.length > 64) keyBytes = sha256(keyBytes);\n  const k = new Uint8Array(64); k.set(keyBytes);\n  const ipad = new Uint8Array(64 + msgBytes.length), opad = new Uint8Array(64 + 32);\n  for (let i = 0; i < 64; i++) { ipad[i] = k[i] ^ 0x36; opad[i] = k[i] ^ 0x5c; }\n  ipad.set(msgBytes, 64);\n  opad.set(sha256(ipad), 64);\n  return Array.from(sha256(opad), x => x.toString(16).padStart(2, '0')).join('');\n}\nfunction b64ToBytes(b64) {\n  const bin = atob(b64); const u = new Uint8Array(bin.length);\n  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);\n  return u;\n}\nfunction safeEqualHex(a, b) {\n  if (a.length !== b.length) return false;\n  let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return r === 0;\n}\n\nconst secret = String($input.first().json.app_secret || '');\nconst headers = $('IG Webhook (POST events)').first().json.headers || {};\nconst sigHeader = String(headers['x-hub-signature-256'] || '');\nconst rawB64 = String($('Raw body → base64').first().json.raw_b64 || '');\n\nif (!secret) return [{ json: { valid: false, reason: 'app_secret missing in ig.ig_app_config' } }];\nif (!rawB64) return [{ json: { valid: false, reason: 'raw body unavailable (Webhook > Options > Raw Body)' } }];\nif (!sigHeader.startsWith('sha256=')) return [{ json: { valid: false, reason: 'missing signature header' } }];\n\nconst raw = b64ToBytes(rawB64);\nconst expected = hmacSha256Hex(new TextEncoder().encode(secret), raw);\nconst received = sigHeader.slice(7).toLowerCase();\nif (!/^[0-9a-f]{64}$/.test(received) || !safeEqualHex(received, expected)) {\n  return [{ json: { valid: false, reason: 'signature mismatch' } }];\n}\n\nlet payload;\ntry { payload = JSON.parse(new TextDecoder().decode(raw)); }\ncatch (e) { return [{ json: { valid: false, reason: 'invalid JSON' } }]; }\nreturn [{ json: { valid: true, payload } }];\n"
+      },
+      "id": "16723520-f54e-4317-ba65-222685a3b512",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        600,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "f9093117-9c04-4cb5-a439-ef7afb1a792a",
+              "leftValue": "={{ $json.valid }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7c82d58d-eea5-4f4b-8049-1a3e2a4b4833",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        820,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "EVENT_RECEIVED",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "cc355750-ba13-4b1d-b9d3-01bf45e04416",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Invalid signature",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "44f80fea-9ed4-4163-9a48-83bcb29851fe",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ===================== CONFIG (عدّل هنا) =====================\n// كل قاعدة: كلمات مفتاحية (عربي/إنجليزي)، رسالة الخاص، الرابط.\n// media_ids: فاضية = كل المنشورات. أو حط IDs ريلز معيّنة.\n// المتغيرات داخل dm: {username} {link}\nconst RULES = [\n  {\n    name: 'n8n-workflow',                    // unique rule name (used for dedupe + stats)\n    keywords: ['n8n'],                       // comment keywords (Arabic/English, normalized)\n    media_ids: [],                           // [] = all posts, or ['<MEDIA_ID>'] for one reel\n    link: 'https://github.com/<you>/<repo>',\n    dm: 'أهلًا 👋 هذا الرابط اللي في الفيديو:\\n{link}\\n\\nلو علقت في أي خطوة رد عليّ هنا.',\n  },\n];\n// ردود علنية عشوائية على التعليق (فاضية = بدون رد علني)\nconst PUBLIC_REPLIES = ['أرسلت لك في الخاص ✅', 'شيّك الخاص 📩', 'وصلك الرابط في الخاص 🙌'];\n// =============================================================\n\nconst OWN_USERNAME = 'your_instagram_username';   // حسابك (لتجاهل تعليقاتك)\n\nfunction norm(s) {\n  return String(s || '')\n    .normalize('NFKC')\n    .toLowerCase()\n    .replace(/[\\u200b-\\u200f\\u202a-\\u202e\\u2066-\\u2069\\ufeff]/g, '')   // zero-width / bidi marks\n    .replace(/[\\u0610-\\u061a\\u064b-\\u065f\\u0670\\u06d6-\\u06ed]/g, '')     // tashkeel\n    .replace(/\\u0640/g, '')                                         // tatweel\n    .replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')\n    .replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')\n    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))\n    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0))\n    .replace(/[^\\p{L}\\p{N}\\s]/gu, ' ')                                   // emoji / punctuation\n    .replace(/\\s+/g, ' ')\n    .trim();\n}\n\n// token variants: \"الدليل\" / \"والدليل\" / \"ودليل\" -> \"دليل\"; \"appp\" stays as-is\nfunction tokenVariants(t) {\n  const out = new Set([t]);\n  for (const p of ['وال', 'بال', 'فال', 'ال', 'و']) {\n    if (t.startsWith(p) && t.length - p.length >= 2) out.add(t.slice(p.length));\n  }\n  return out;\n}\n\nfunction matchRule(text, mediaId) {\n  const n = norm(text);\n  if (!n) return null;\n  const tokens = new Set();\n  for (const t of n.split(' ')) for (const v of tokenVariants(t)) tokens.add(v);\n  const padded = ` ${n} `;\n  for (const r of RULES) {\n    if (r.media_ids?.length && !r.media_ids.includes(String(mediaId))) continue;\n    for (const kw of r.keywords) {\n      const k = norm(kw);\n      if (!k) continue;\n      const hit = k.includes(' ') ? padded.includes(` ${k} `) : tokens.has(k);\n      if (hit) return { rule: r, keyword: k };\n    }\n  }\n  return null;\n}\n\nconst payload = $input.first().json.payload || {};\nif (payload.object !== 'instagram') return [];\n\nconst out = [];\nfor (const entry of payload.entry || []) {\n  const igUserId = String(entry.id || '');\n  // Supports both shapes: entry.changes[] and entry.field/value\n  const changes = Array.isArray(entry.changes) ? entry.changes\n    : (entry.field ? [{ field: entry.field, value: entry.value }] : []);\n  for (const ch of changes) {\n    if (ch.field !== 'comments') continue;\n    const v = ch.value || {};\n    const from = v.from || {};\n    const commenterId = String(from.id || '');\n    const username = String(from.username || '');\n    const commentId = String(v.id || v.comment_id || '');\n    const mediaId = String(v.media?.id || '');\n    if (!commentId || !commenterId) continue;\n    // skip own comments (incl. our own public replies)\n    if (commenterId === igUserId) continue;\n    if (OWN_USERNAME && username.toLowerCase() === OWN_USERNAME) continue;\n\n    const m = matchRule(v.text, mediaId);\n    if (!m) continue;\n\n    const dm = m.rule.dm\n      .replaceAll('{username}', username ? '@' + username : '')\n      .replaceAll('{link}', m.rule.link)\n      .slice(0, 1000);\n    const publicReply = PUBLIC_REPLIES.length\n      ? PUBLIC_REPLIES[Math.floor(Math.random() * PUBLIC_REPLIES.length)] : '';\n\n    out.push({ json: {\n      comment_id: commentId,\n      ig_user_id: igUserId,\n      media_id: mediaId || null,\n      media_product_type: v.media?.media_product_type || null,\n      commenter_id: commenterId,\n      commenter_username: username || null,\n      comment_text: String(v.text || '').slice(0, 2000),\n      rule: m.rule.name,\n      keyword: m.keyword,\n      dm_text: dm,\n      public_reply: publicReply,\n    }});\n  }\n}\nreturn out;\n"
+      },
+      "id": "20a08bc6-9b81-482c-bb52-95e872ff7d2c",
+      "name": "Extract & match comments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH claimed AS (\n  INSERT INTO ig.ig_comment_dm\n    (comment_id, ig_user_id, media_id, commenter_id, commenter_username, rule, keyword, comment_text)\n  VALUES ($1, $2, NULLIF($3, ''), $4, NULLIF($5, ''), $6, $7, $8)\n  ON CONFLICT DO NOTHING\n  RETURNING comment_id, ig_user_id\n)\nSELECT c.comment_id,\n       c.ig_user_id,\n       t.access_token,\n       $9::text  AS dm_text,\n       $10::text AS public_reply\nFROM claimed c\nLEFT JOIN ig.ig_account_token t ON t.ig_user_id = c.ig_user_id;",
+        "options": {
+          "queryReplacement": "={{ [ $json.comment_id, $json.ig_user_id, $json.media_id ?? '', $json.commenter_id, $json.commenter_username ?? '', $json.rule, $json.keyword, $json.comment_text, $json.dm_text, $json.public_reply ] }}"
+        }
+      },
+      "id": "130f2b24-2e65-4e91-ac7d-305c09f0b52a",
+      "name": "Claim comment (dedupe)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1480,
+        300
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Postgres"
+        }
+      },
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "db594274-49bf-4e48-beef-7d79024a4a63",
+              "leftValue": "={{ $json.comment_id ?? '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "40c96b56-7185-4348-a1c1-e2e6f0cb7f24",
+      "name": "Claimed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v26.0/{{ $json.ig_user_id }}/messages",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.access_token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ recipient: { comment_id: $json.comment_id }, message: { text: $json.dm_text } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "99672e0f-5a84-4848-9b82-6b3bf746cca4",
+      "name": "Send private reply",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ig.ig_comment_dm SET status = 'sent', message_id = $2, sent_at = now(), error = NULL\nWHERE comment_id = $1\nRETURNING comment_id;",
+        "options": {
+          "queryReplacement": "={{ [ $('Claim comment (dedupe)').item.json.comment_id, $json.message_id ?? '' ] }}"
+        }
+      },
+      "id": "0d0f2faa-8ebe-4281-ac9b-53ae766997ea",
+      "name": "Mark sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2140,
+        200
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "b6ffeae5-d8fe-4231-ac56-5975411bf028",
+              "leftValue": "={{ $('Claim comment (dedupe)').item.json.public_reply ?? '' }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              },
+              "rightValue": ""
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "89a2a148-2806-494d-be4a-e70c1082c88b",
+      "name": "Public reply enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2360,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v26.0/{{ $('Claim comment (dedupe)').item.json.comment_id }}/replies",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Claim comment (dedupe)').item.json.access_token }}"
+            }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "message",
+              "value": "={{ $('Claim comment (dedupe)').item.json.public_reply }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b9d75639-0bbd-4dc6-8890-434b6ae96cff",
+      "name": "Public reply on comment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2580,
+        200
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE ig.ig_comment_dm SET status = 'failed', error = left($2, 2000)\nWHERE comment_id = $1;",
+        "options": {
+          "queryReplacement": "={{ [ $('Claim comment (dedupe)').item.json.comment_id, JSON.stringify($json.error ?? $json) ] }}"
+        }
+      },
+      "id": "0891d660-896f-4699-b6cd-581c8b53c85d",
+      "name": "Mark failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2140,
+        420
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "",
+          "name": "Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Instagram comment → private reply DM\nSecrets live in Postgres (ig.ig_app_config / ig.ig_account_token), no env vars.\nCallback URL: https://<your-n8n>/webhook/instagram/comments\nEdit keywords/links in **Extract & match comments** → CONFIG.\nSetup: see README.md",
+        "height": 220,
+        "width": 520
+      },
+      "id": "b82f7065-6a9c-4607-a291-259251c04f27",
+      "name": "README",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -320
+      ]
+    }
+  ],
+  "connections": {
+    "IG Webhook (GET verify)": {
+      "main": [
+        [
+          {
+            "node": "Load app config (GET)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load app config (GET)": {
+      "main": [
+        [
+          {
+            "node": "Check verify token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check verify token": {
+      "main": [
+        [
+          {
+            "node": "Token OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token OK?": {
+      "main": [
+        [
+          {
+            "node": "Respond challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IG Webhook (POST events)": {
+      "main": [
+        [
+          {
+            "node": "Raw body → base64",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Raw body → base64": {
+      "main": [
+        [
+          {
+            "node": "Load app config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load app config": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond 200": {
+      "main": [
+        [
+          {
+            "node": "Extract & match comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract & match comments": {
+      "main": [
+        [
+          {
+            "node": "Claim comment (dedupe)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim comment (dedupe)": {
+      "main": [
+        [
+          {
+            "node": "Claimed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claimed?": {
+      "main": [
+        [
+          {
+            "node": "Send private reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send private reply": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark sent": {
+      "main": [
+        [
+          {
+            "node": "Public reply enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Public reply enabled?": {
+      "main": [
+        [
+          {
+            "node": "Public reply on comment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
